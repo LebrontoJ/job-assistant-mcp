@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { ParsedJd } from '../server/jd.js';
+import type { EntryMonths } from '../profile/timeline.js';
 
-export const MATCH_VERSION = 'match-v1';
+export const MATCH_VERSION = 'match-v2';
 export const VerdictSchema = z.enum(['supported', 'partial', 'insufficient', 'contradicted']);
 export const ModeSchema = z.enum(['retrieval', 'assessment', 'agent']);
 export type MatchMode = z.infer<typeof ModeSchema>;
@@ -20,6 +21,23 @@ export const CriterionAssessmentSchema = z.object({
   reason: text, missingInformation: z.array(text).max(10),
 }).strict();
 export type CriterionAssessment = z.infer<typeof CriterionAssessmentSchema>;
+/**
+ * Host-computed duration result. It is never part of the model's output schema, so a model
+ * cannot supply or alter it.
+ */
+export interface DurationCheck {
+  /** met: shortest span covers the requirement; below: not established; not_met: impossible per a complete timeline. */
+  status: 'met' | 'below' | 'not_met' | 'unknown';
+  requiredMonths: number | null;
+  subjects: string[];
+  match: 'all' | 'any';
+  minMonths?: number;
+  maxMonths?: number;
+  entries: EntryMonths[];
+  excluded: EntryMonths[];
+  reason: string;
+}
+export type AssessedCriterion = CriterionAssessment & { duration?: DurationCheck };
 export const AssessmentOutputSchema = z.object({
   items: z.array(z.object({ requirementId: text, criteria: z.array(CriterionAssessmentSchema).min(1).max(20) }).strict()).max(120),
 }).strict();
@@ -28,7 +46,7 @@ export interface AssessedRequirement {
   requirement: Requirement;
   verdict: z.infer<typeof VerdictSchema> | null;
   assessmentStatus: 'assessed' | 'unassessed' | 'timeout' | 'failed' | 'context_limited';
-  criteria: CriterionAssessment[];
+  criteria: AssessedCriterion[];
 }
 export interface EvidencePacket {
   requirement: Requirement;
@@ -43,6 +61,10 @@ export interface EvidenceBundle {
 export interface MatchAssessment {
   version: string; mode: MatchMode; items: AssessedRequirement[]; sources: Source[];
   snapshotHash: string;
+  /** Host duration checks by criterion id, computed in every mode. */
+  durations: Record<string, DurationCheck>;
+  /** Which timeline the checks used; absent when the profile has none. */
+  timeline?: { hash: string; asOf: string; complete: boolean; entries: number };
   summary: Record<'requirement' | 'nice_to_have', { total: number; assessed: number; supported: number; partial: number; insufficient: number; contradicted: number; unassessed: number }>;
   meta: { provider?: string; model?: string; cacheHit: boolean; modelCalls: number; inputTokens: number; outputTokens: number; searches: number; rounds: number; executionErrors: number; ms: number; stoppedBecause: string };
 }
@@ -56,7 +78,7 @@ export function requirementsOf(jd: Pick<ParsedJd, 'requirements' | 'niceToHave'>
     return RequirementSchema.parse({ id, originalText, kind, criteria: (clauses.length > 1 && clauses.length <= 20 ? clauses : [originalText]).map((text, i) => ({ id: `${id}:${i}`, text })) });
   }));
 }
-export function aggregate(criteria: CriterionAssessment[]): z.infer<typeof VerdictSchema> {
+export function aggregate(criteria: Pick<CriterionAssessment, 'verdict'>[]): z.infer<typeof VerdictSchema> {
   if (!criteria.length) return 'insufficient';
   if (criteria.some(c => c.verdict === 'contradicted')) return 'contradicted';
   if (criteria.every(c => c.verdict === 'supported')) return 'supported';

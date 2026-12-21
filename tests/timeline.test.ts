@@ -46,6 +46,7 @@ describe('timeline duration', () => {
     expect(durationFor(t, ['go'], asOf).minMonths).toBe(12);
     expect(durationFor(t, ['后端', 'kubernetes'], asOf).entries.map(e => e.id)).toEqual(['b']);
     expect(durationFor(t, ['rust'], asOf).minMonths).toBe(0);
+    expect(durationFor(t, ['go', 'kubernetes'], asOf, 'any').minMonths).toBe(24);
   });
   it('does not count future months', () => {
     expect(durationFor(timeline([job('a', '2026-06', '2027-12')]), [], asOf).minMonths).toBe(7);

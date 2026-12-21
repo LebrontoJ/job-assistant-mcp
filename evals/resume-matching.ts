@@ -6,13 +6,17 @@ import { parseJd } from '../src/server/jd.js';
 import { runMatching, type MatchingOptions } from '../src/matching/agent.js';
 import { VerdictSchema, type MatchMode } from '../src/matching/types.js';
 import { percentile } from '../src/agent/trace.js';
+import { TimelineSchema } from '../src/profile/timeline.js';
 export const MatchingCaseSchema = z.object({
-  id: z.string(), split: z.enum(['dev', 'heldout']), category: z.string(), requirement: z.string(),
+  id: z.string(), split: z.enum(['dev', 'heldout', 'duration']), category: z.string(), requirement: z.string(),
   profile: z.record(z.string(), z.string()), expectedVerdict: VerdictSchema,
   goldEvidence: z.array(z.object({ source: z.string(), quote: z.string() })),
+  /** Duration cases: a declared timeline and a fixed month so "present" is reproducible. */
+  timeline: TimelineSchema.optional(), asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 }).strict();
 export type MatchingCase = z.infer<typeof MatchingCaseSchema>;
-export async function loadMatchingCases(split: 'dev' | 'heldout' = 'dev'): Promise<MatchingCase[]> {
+export type MatchingSplit = 'dev' | 'heldout' | 'duration';
+export async function loadMatchingCases(split: MatchingSplit = 'dev'): Promise<MatchingCase[]> {
   const rows = (await readFile(new URL(`./matching/${split}.jsonl`, import.meta.url), 'utf8')).trim().split('\n').map(line => MatchingCaseSchema.parse(JSON.parse(line)));
   if (new Set(rows.map(c => c.id)).size !== rows.length) throw new Error('Duplicate matching case id');
   for (const row of rows) {
@@ -39,7 +43,7 @@ export async function evaluateMatchingCase(c: MatchingCase, mode: MatchMode, opt
       base.predicted = label === 'supported' ? 'supported' : label === 'weak' ? 'partial' : 'insufficient';
       base.judgmentCompleted = true; base.completed = true;
     } else {
-      const result = await runMatching(initial.evidenceBundle!, { ...opts, mode,
+      const result = await runMatching(initial.evidenceBundle!, { ...opts, mode, timeline: c.timeline, asOf: c.asOf ? new Date(`${c.asOf}T00:00:00Z`) : undefined,
         search: async (query, k, signal) => { signal.throwIfAborted(); return (await index.search(query, k)).map(h => h.chunk); } });
       const item = result.items[0]!;
       if (item.assessmentStatus === 'failed' || item.assessmentStatus === 'timeout' || result.meta.stoppedBecause === 'model_unavailable' || result.meta.executionErrors) base.error = `Matching incomplete: ${result.meta.stoppedBecause} (${result.meta.executionErrors} execution errors)`;

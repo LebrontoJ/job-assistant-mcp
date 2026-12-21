@@ -37,3 +37,21 @@ it('keeps provider failure in the comparison denominator and error count', async
   expect(row.completed).toBe(false);
   expect(summarizeMatching([row])).toMatchObject({ total: 1, errors: 1, completion: { numerator: 0, denominator: 1 } });
 });
+
+describe('duration split', () => {
+  it('reaches every label from host duration logic when content judgments are all supported', async () => {
+    const cases = await loadMatchingCases('duration');
+    expect(cases).toHaveLength(10);
+    expect(new Set(cases.map(c => c.expectedVerdict))).toEqual(new Set(['supported', 'partial', 'contradicted']));
+    const llm: LLMClient = { provider: 'scripted', model: 'content-only', chat: async req => {
+      const input = JSON.parse((req.messages[0] as { text: string }).text);
+      const source = input.sources.find((s: any) => s.source === 'experience.md');
+      return { text: JSON.stringify({ items: input.requirements.map((r: any) => ({ requirementId: r.id, criteria: r.criteria.map((c: any) => ({ criterionId: c.id, verdict: 'supported',
+        evidence: [{ sourceId: source.id, quote: source.text.split('\n')[0] }], reason: 'The described work matches the subject.', missingInformation: [] })) })) }), toolCalls: [], finish: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+    } };
+    for (const c of cases) {
+      const row = await evaluateMatchingCase(c, 'assessment', { llm });
+      expect({ id: c.id, predicted: row.predicted, error: row.error }).toEqual({ id: c.id, predicted: c.expectedVerdict, error: undefined });
+    }
+  });
+});

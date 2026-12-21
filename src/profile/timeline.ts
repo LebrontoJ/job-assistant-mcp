@@ -106,13 +106,16 @@ function weightedMonths(spans: Array<{ span?: [number, number]; weight: number }
 }
 
 /**
- * Professional months for entries tagged with every subject (all professional entries when
- * there is no subject, i.e. overall experience).
+ * Professional months for entries tagged with every subject, or with any subject when
+ * `match` is "any" (all professional entries when there is no subject: overall experience).
  */
-export function durationFor(timeline: Timeline, subjects: string[], asOf: Date = new Date()): DurationTotal {
+export function durationFor(timeline: Timeline, subjects: string[], asOf: Date = new Date(), match: 'all' | 'any' = 'all'): DurationTotal {
   const now = monthIndex(asOf);
   const wanted = subjects.map(normalizeSubject);
-  const matching = timeline.entries.filter(e => { const tags = entryTags(e); return wanted.every(s => tags.has(s)); });
+  const matching = timeline.entries.filter(e => {
+    const tags = entryTags(e);
+    return !wanted.length || (match === 'any' ? wanted.some(s => tags.has(s)) : wanted.every(s => tags.has(s)));
+  });
   const describe = (e: TimelineEntry): EntryMonths => {
     const { shortest } = entrySpan(e, now);
     return { id: e.id, org: e.org, role: e.role, start: e.start, end: e.end, type: e.type, months: shortest ? shortest[1] - shortest[0] + 1 : 0 };
