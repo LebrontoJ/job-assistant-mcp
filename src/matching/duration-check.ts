@@ -1,6 +1,6 @@
 import { durationFor, renderEntry, timelineVocabulary, type Timeline } from '../profile/timeline.js';
 import type { SearchHit } from './evidence.js';
-import { parseDurationRequirement } from './duration.js';
+import { parseDurationRequirement, type DurationRequirement } from './duration.js';
 import type { AssessedCriterion, DurationCheck, Requirement, VerdictSchema } from './types.js';
 import type { z } from 'zod';
 
@@ -16,7 +16,16 @@ export function formatMonths(months: number): string {
 export function checkDuration(text: string, timeline: Timeline | undefined, asOf: Date): DurationCheck | undefined {
   const vocabulary = timeline ? timelineVocabulary(timeline) : new Set<string>();
   const req = parseDurationRequirement(text, vocabulary);
-  if (!req) return undefined;
+  return req ? evaluate(req, timeline, asOf, vocabulary) : undefined;
+}
+
+/** The JD's overall minimum years (parse_jd minYearsExperience) against all professional work. */
+export function checkOverall(minYears: number | null | undefined, timeline: Timeline | undefined, asOf: Date): DurationCheck | undefined {
+  if (minYears === null || minYears === undefined) return undefined;
+  return evaluate({ minMonths: minYears * 12, subjects: [], match: 'all' }, timeline, asOf, new Set());
+}
+
+function evaluate(req: DurationRequirement, timeline: Timeline | undefined, asOf: Date, vocabulary: Set<string>): DurationCheck {
   const base = { requiredMonths: req.minMonths, subjects: req.subjects, match: req.match, entries: [], excluded: [] };
   if (!timeline) return { ...base, status: 'unknown', reason: 'Qualifying duration has not been independently verified: the profile has no timeline.json.' };
   if (req.minMonths === null) return { ...base, status: 'unknown', reason: 'The required duration is vague or ambiguous, so it was not computed.' };

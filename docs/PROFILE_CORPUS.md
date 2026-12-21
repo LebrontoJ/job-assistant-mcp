@@ -50,6 +50,15 @@ and a correction log. Record a corpus hash snapshot with local evaluation result
 file-local positions and may change on editing; label cases by source and heading rather than
 hardcoding old IDs. Restart the server/app after corpus updates to rebuild its in-memory index.
 
+## Timeline
+
+Add `timeline.json` next to the Markdown files to let the app compute years of experience
+([format and rules](RESUME_MATCHING.md#duration-calculation)). It is not indexed for retrieval.
+Use the most precise dates you can confirm (`YYYY-MM`); bare years are checked against their
+shortest possible span. Tag each entry with the skills and domains it actually used, mark part-time
+work with `fte`, and set `complete: true` only when every job is listed, since that allows a
+requirement to be reported as not met. Personal timelines stay in the ignored `data/profile/`.
+
 ## Run locally
 
 ```sh

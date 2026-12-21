@@ -18,6 +18,29 @@ async function api(path, payload, signal) {
 function options(select, value) {
   select.replaceChildren(...config.statuses.map(status => { const option = el('option', labels[status] ?? status); option.value = status; option.selected = status === value; return option; }));
 }
+const months = n => { const y = Math.floor(n / 12), m = n % 12; return y && m ? `${y} 年 ${m} 个月` : y ? `${y} 年` : `${m} 个月`; };
+const entryTypes = { full_time: '全职', part_time: '兼职', contract: '合同', internship: '实习', side_project: '个人项目' };
+/** Host-computed duration result; the model never supplies it. */
+function durationNode(check, hasTimeline) {
+  const node = el('details', undefined, `duration ${check.status}`);
+  const scope = check.subjects.length ? check.subjects.join(check.match === 'any' ? ' 或 ' : ' + ') : '职业经历';
+  const required = check.requiredMonths === null ? '要求年限不明确' : `要求 ≥ ${months(check.requiredMonths)}`;
+  let text;
+  if (check.status === 'unknown') {
+    text = !hasTimeline ? '年限未核算：资料中没有 timeline.json' : check.requiredMonths === null ? '年限未核算：要求年限不明确' : `年限未核算：时间线未标注 ${check.subjects.join('、') || '相关经历'}`;
+  } else {
+    const span = check.minMonths === check.maxMonths ? months(check.minMonths) : `${months(check.minMonths)} 至 ${months(check.maxMonths)}（仅有年份，取最短计算）`;
+    const status = { met: '满足', below: '未达到或无法确认', not_met: '不满足（时间线已声明完整）' }[check.status];
+    text = `年限核算 · ${status}：${scope} 共 ${span}，${required}`;
+  }
+  node.append(el('summary', text));
+  const list = el('ul');
+  for (const e of check.entries) list.append(el('li', `${e.org} · ${e.role} · ${e.start} – ${e.end === 'present' ? '至今' : e.end} · ${entryTypes[e.type]} · ${months(e.months)}`));
+  for (const e of check.excluded) list.append(el('li', `${e.org} · ${e.role} · ${entryTypes[e.type]} · ${months(e.months)}（不计入职业年限）`, 'muted'));
+  if (!check.entries.length && !check.excluded.length) list.append(el('li', '没有匹配的时间线条目。', 'muted'));
+  node.append(list);
+  return node;
+}
 function section(title) { const node = el('section', undefined, 'report-section'); node.append(el('h3', title)); return node; }
 function showMode(matchingMode) { $('mode').textContent = `${config.mode === 'live' ? `草稿模型 · ${config.model}` : '资料原文摘录'} · 匹配：${{ retrieval: '仅检索', assessment: '结构化判断', agent: '补检 Agent' }[matchingMode]}`; }
 function showReport(data) {
@@ -30,6 +53,8 @@ function showReport(data) {
     const status = data.parsing.method === 'gemini' ? 'Gemini 解析' : data.parsing.fallbackReason ? `${reasons[data.parsing.fallbackReason] ?? 'API 不可用'}，已使用规则解析` : '规则解析';
     $('report').append(el('p', `JD · ${status}${data.parsing.cacheHit ? ' · 已复用解析结果' : ''}`, 'muted'));
   }
+  const hasTimeline = Boolean(data.assessment?.timeline ?? config.timeline);
+  if (data.experience) { const overall = section('总工作年限'); overall.append(durationNode(data.experience, hasTimeline)); $('report').append(overall); }
   $('step2').classList.add('active');
   const requirementSection = section('01 / 岗位要求与证据判断');
   const assessment = data.assessment;
@@ -40,7 +65,7 @@ function showReport(data) {
     }
     requirementSection.append(el('p', assessment.mode === 'retrieval' ? '当前仅做检索，未完成语义评估。' : `模型证据判断需人工核对。补充检索 ${assessment.meta.searches} 次；${assessment.meta.executionErrors ? `执行中有 ${assessment.meta.executionErrors} 次失败或拦截，已保留可用判断；可重试` : assessment.meta.stoppedBecause === 'completed' ? '评估已完成' : '部分结果或受限结果，请查看各项状态'}。`, 'muted'));
   }
-  requirementSection.append(el('p', '证据判断与检索信号分别展示。请核对原文；年限尚未独立核算。', 'muted'));
+  requirementSection.append(el('p', hasTimeline ? '证据判断与检索信号分别展示。请核对原文；年限按你声明的 timeline.json 计算，模型只判断经历内容。' : '证据判断与检索信号分别展示。请核对原文；年限尚未核算：在资料目录添加 timeline.json 后可自动核算。', 'muted'));
   for (const [index, item] of data.requirements.entries()) {
     const row = el('div', undefined, 'requirement');
     const judged = assessment?.items[index];
@@ -55,11 +80,13 @@ function showReport(data) {
           const source = data.evidence.find(e => e.id === ref.sourceId);
           details.append(el('summary', `判断依据 · ${ref.sourceId}`), el('blockquote', ref.quote), el('div', source?.text ?? '', 'source')); row.append(details);
         }
-        for (const missing of criterion.missingInformation) row.append(el('p', `待确认：${missing}`, 'muted'));
+        if (criterion.duration) row.append(durationNode(criterion.duration, hasTimeline));
+        for (const missing of criterion.missingInformation) if (missing !== criterion.duration?.reason) row.append(el('p', `待确认：${missing}`, 'muted'));
       }
     } else {
       const states = { unassessed: '尚未进行语义评估', timeout: '评估超时', failed: '评估失败', context_limited: '证据或要求数量超出预算' };
       row.append(el('span', judged ? states[judged.assessmentStatus] : '仅检索信号', 'support weak'), el('p', item.item));
+      for (const c of judged?.requirement.criteria ?? []) if (assessment.durations?.[c.id]) row.append(durationNode(assessment.durations[c.id], hasTimeline));
     }
     const signals = el('details'); signals.append(el('summary', `检索信号 · ${item.support} · 词面覆盖 ${item.coverage}`));
     for (const evidence of item.evidence) {

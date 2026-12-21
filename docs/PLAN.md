@@ -48,7 +48,7 @@ with response caching and rate-limit-aware concurrency, so the same suite compar
 - 11: publish sanitized reproducible comparisons and recorded normal/failure walkthroughs; improve first-run packaging based on results.
 - 12: obtain 3–5 real-user trials with consent, capture anonymized findings and turn recurring issues into regressions.
 
-Optional later work: live Claude verification, local embedder, exact date-based experience calculation, stronger semantic verification,
+Optional later work: live Claude verification, local embedder, stronger semantic verification,
 Pensum integration, priced-model cost estimates and OpenTelemetry export. These are not prerequisites for using the local app.
 
 ## Requirement matching upgrade
