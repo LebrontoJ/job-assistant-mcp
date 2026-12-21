@@ -22,14 +22,22 @@ const decisionInput = z.object({ operationId: z.string().uuid(), decision: z.enu
 interface AppOptions { matching?: MatchingOptions; client: Client; store: ApplicationStore; llm?: LLMClient; tracer?: Tracer }
 interface Preview { operation: PendingOperation; response: Record<string, unknown>; taskId: string; decision?: 'approve' | 'cancel' }
 class HttpError extends Error { constructor(readonly status: number, message: string) { super(message); } }
+/**
+ * A 50,000-character JD may need 3 bytes per CJK character plus JSON escapes, so the byte cap
+ * sits above the schema's character cap; the schema remains the real content limit.
+ */
+export const MAX_BODY_BYTES = 256 * 1024;
 async function body(req: IncomingMessage): Promise<unknown> {
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'Use application/json.');
-  let text = '';
-  for await (const chunk of req) {
-    text += chunk.toString();
-    if (Buffer.byteLength(text) > 80_000) throw new HttpError(413, 'Request too large.');
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw new HttpError(413, 'Request too large.');
+    chunks.push(chunk);
   }
-  try { return JSON.parse(text); } catch { throw new HttpError(400, 'Invalid JSON.'); }
+  // Decode once: a multi-byte character may be split across chunk boundaries.
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new HttpError(400, 'Invalid JSON.'); }
 }
 const send = (res: ServerResponse, status: number, data: unknown) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });

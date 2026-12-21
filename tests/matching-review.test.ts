@@ -45,7 +45,7 @@ describe('PR review regressions', () => {
   it('does not cache a failed supplementary read as no-new-evidence', async () => {
     const bundle = await emptyBundle(); const cache = new MatchCache(); let reads = 0;
     const llm: LLMClient = { provider: 'test', model: 'read-recovery', chat: async req => req.tools.length ? response('', [{ id: 's', name: 'search_profile', args: { requirementId: bundle.packets[0]!.requirement.id, query: 'Python services' } }]) : judgment(req) };
-    const opts = { mode: 'agent' as const, llm, cache, search: async () => { if (++reads === 1) throw new Error('ECONNRESET'); return [{ id: 'p', source: '', heading: '', text: 'Python services.' }]; } };
+    const opts = { mode: 'agent' as const, llm, cache, search: async () => { if (++reads === 1) throw new Error('ECONNRESET'); return [{ id: 'p', source: '', heading: '', text: 'Built Python services.' }]; } };
     const first = await runMatching(bundle, opts);
     expect(first.meta.stoppedBecause).not.toBe('no_new_evidence');
     expect((await runMatching(bundle, opts)).items[0]?.verdict).toBe('supported');
