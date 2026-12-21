@@ -24,7 +24,7 @@ const HEADINGS: Array<[Section, RegExp]> = [
   ["responsibilities", /responsibilit|what you('|’)?ll do|the role|your impact|day[- ]to[- ]day/i],
 ];
 
-const SKILLS = [
+export const SKILLS = [
   "TypeScript", "JavaScript", "Python", "Java", "Go", "Rust", "C++", "SQL", "React", "Node.js",
   "Next.js", "Vue", "Django", "Flask", "FastAPI", "Spring", "Docker", "Kubernetes", "AWS", "GCP",
   "Azure", "PostgreSQL", "MySQL", "MongoDB", "Redis", "Kafka", "GraphQL", "REST", "gRPC",
