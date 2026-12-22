@@ -1,4 +1,5 @@
 import { collectEvidence } from '../matching/evidence.js';
+import { isDurationRequirement } from '../matching/duration.js';
 import { digest, type EvidenceBundle } from '../matching/types.js';
 import type { ProfileIndex } from "../rag/index.js";
 import { tokenize } from "../rag/tokenize.js";
@@ -66,9 +67,8 @@ export function bestByCoverage<T extends { coverage: number }>(hits: T[]): T | u
 
 const excerpt = (text: string, n = 160) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
-/** "5+ years", "at least 3 ...": a quantity that matching words cannot verify. */
-export const isQuantitative = (item: string): boolean =>
-  /\b\d+\s*\+?\s*(?:years?|yrs?|months?)\b|\bat least\s+\d+|\b\d+\s*\+|(?:\d+|[零一二三四五六七八九十百两]+)\s*(?:[-–至到]\s*\d+)?\s*(?:年|个月)/i.test(item);
+/** "5+ years", "at least 3 ...": a quantity that matching words cannot verify. Durations share one detector. */
+export const isQuantitative = (item: string): boolean => isDurationRequirement(item) || /\bat least\s+\d+|\b\d+\s*\+/i.test(item);
 
 export interface SupportSignals {
   coverage: number;

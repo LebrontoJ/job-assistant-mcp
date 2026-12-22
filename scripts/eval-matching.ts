@@ -7,7 +7,7 @@ const value = (flag: string) => args.find(a => a.startsWith(`--${flag}=`))?.slic
 const live = args.includes('--live');
 if (live) { try { process.loadEnvFile('.env'); } catch { /* real environment */ } }
 const split = value('split') ?? 'dev';
-if (split !== 'dev' && split !== 'heldout') throw new Error('split must be dev or heldout');
+if (split !== 'dev' && split !== 'heldout' && split !== 'duration') throw new Error('split must be dev, heldout or duration');
 const limit = Number(value('limit') ?? Number.MAX_SAFE_INTEGER);
 const repeat = Number(value('repeat') ?? 1);
 if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(repeat) || repeat < 1 || repeat > 10) throw new Error('Use positive limit and repeat 1..10');

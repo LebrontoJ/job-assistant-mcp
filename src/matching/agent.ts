@@ -6,6 +6,8 @@ import { contextualTracer, tracedLLM, type Tracer } from '../agent/trace.js';
 import type { LLMClient, Message, ToolResult, ToolSpec } from '../agent/llm/types.js';
 import { assessBatch, assessmentInput } from './assessor.js';
 import { addSources, type EvidenceLimits, type EvidenceSearch } from './evidence.js';
+import { durationChecks, timelineSources } from './duration-check.js';
+import { formatMonth, monthIndex, timelineHash, type Timeline } from '../profile/timeline.js';
 import { MATCH_VERSION, digest, summaryOf, type AssessedRequirement, type EvidenceBundle, type MatchAssessment, type MatchMode } from './types.js';
 export interface MatchingOptions {
   cache?: MatchCache;
@@ -13,6 +15,8 @@ export interface MatchingOptions {
   budget?: ExecutionBudget; signal?: AbortSignal; totalMs?: number; callMs?: number;
   maxRounds?: number; maxSearches?: number; batchSize?: number; limits?: EvidenceLimits;
   tracer?: Tracer; taskId?: string;
+  /** Declared employment timeline; durations are computed from it, never by the model. */
+  timeline?: Timeline; asOf?: Date;
 }
 const searchArgs = z.object({ requirementId: z.string().min(1), query: z.string().trim().min(2).max(500) }).strict();
 const tool: ToolSpec = { name: 'search_profile', description: 'Read-only search for additional evidence for one unresolved requirement. Never alter the profile or tracker.', inputSchema: z.toJSONSchema(searchArgs) as Record<string, unknown> };
@@ -22,18 +26,27 @@ export async function runMatching(input: EvidenceBundle, opts: MatchingOptions =
   const started = Date.now();
   const mode = opts.mode ?? 'retrieval';
   const bundle = structuredClone(input);
+  const asOf = opts.asOf ?? new Date();
+  const asOfMonth = formatMonth(monthIndex(asOf));
+  const durations = durationChecks(bundle.packets.map(p => p.requirement), opts.timeline, asOf);
+  // Relevant timeline entries become quotable sources, under the same evidence limits.
+  for (const p of bundle.packets) {
+    const hits = timelineSources(p.requirement, durations, opts.timeline);
+    if (hits.length) addSources(bundle, p.requirement.id, hits, opts.limits);
+  }
   const budget = opts.budget ? opts.budget.child(opts.totalMs ?? 90_000, 0, opts.signal) : new ExecutionBudget(opts.totalMs ?? 90_000, opts.signal);
   budget.assertActive();
   const taskId = opts.taskId ?? randomUUID();
   const tracer = contextualTracer(opts.tracer, taskId);
   const meta: MatchAssessment['meta'] = { provider: opts.llm?.provider, model: opts.llm?.model, cacheHit: false, modelCalls: 0, inputTokens: 0, outputTokens: 0, searches: 0, rounds: 0, executionErrors: 0, ms: 0, stoppedBecause: 'retrieval_only' };
   let items: AssessedRequirement[] = bundle.packets.map(p => ({ requirement: p.requirement, verdict: null, assessmentStatus: p.retrievalStatus === 'context_limited' ? 'context_limited' : 'unassessed', criteria: [] }));
-  const cacheKey = digest({ version: MATCH_VERSION, mode, bundle: input, provider: opts.llm?.provider, model: opts.llm?.model,
+  const cacheKey = digest({ version: MATCH_VERSION, mode, bundle: input, timeline: timelineHash(opts.timeline), asOfMonth, provider: opts.llm?.provider, model: opts.llm?.model,
     rounds: opts.maxRounds ?? 2, searches: opts.maxSearches ?? 6, batchSize: opts.batchSize ?? 6, limits: opts.limits });
   const cached = mode !== 'retrieval' ? opts.cache?.get(cacheKey) : undefined;
   if (cached) return cached;
   const finish = (): MatchAssessment => {
-    const result = { version: MATCH_VERSION, mode, items, sources: bundle.sources,
+    const result = { version: MATCH_VERSION, mode, items, sources: bundle.sources, durations,
+      ...(opts.timeline ? { timeline: { hash: timelineHash(opts.timeline)!, asOf: asOfMonth, complete: opts.timeline.complete, entries: opts.timeline.entries.length } } : {}),
       snapshotHash: digest({ initial: input.snapshotHash, sources: bundle.sources.map(s => s.hash) }), summary: summaryOf(items), meta: { ...meta, ms: Date.now() - started } };
     if (mode !== 'retrieval' && meta.stoppedBecause !== 'timeout') opts.cache?.set(cacheKey, result);
     return result;
@@ -51,7 +64,7 @@ export async function runMatching(input: EvidenceBundle, opts: MatchingOptions =
     for (let offset = 0; offset < ids.length; offset += batchSize) {
       const requirements = items.filter(i => ids.slice(offset, offset + batchSize).includes(i.requirement.id)).map(i => i.requirement);
       try {
-        const result = await assessBatch(llm, bundle, requirements);
+        const result = await assessBatch(llm, bundle, requirements, durations);
         items = items.map(i => {
           const next = result.items.find(r => r.requirement.id === i.requirement.id);
           // A failed reassessment must not erase an earlier completed judgment.
@@ -83,7 +96,7 @@ export async function runMatching(input: EvidenceBundle, opts: MatchingOptions =
     if (!unresolved.length) break;
     // Rebuild from trusted accumulated state instead of repeatedly replaying full evidence/tool payloads.
     messages.length = 0;
-    messages.push({ role: 'user', text: JSON.stringify({ ...assessmentInput(bundle, unresolved.map(i => i.requirement)), assessments: unresolved, attemptedQueries: [...queries], remainingSearches: maxSearches - meta.searches }) });
+    messages.push({ role: 'user', text: JSON.stringify({ ...assessmentInput(bundle, unresolved.map(i => i.requirement), durations), assessments: unresolved, attemptedQueries: [...queries], remainingSearches: maxSearches - meta.searches }) });
     try {
       const response = await llm.chat({ system: PLAN_SYSTEM, messages, tools: [tool] });
       if (!['stop', 'tool_calls'].includes(response.finish)) { meta.executionErrors++; meta.stoppedBecause = response.finish; break; }
@@ -110,7 +123,7 @@ export async function runMatching(input: EvidenceBundle, opts: MatchingOptions =
             const before = bundle.packets.find(p => p.requirement.id === args.data.requirementId)!.sourceIds.length;
             added = addSources(bundle, args.data.requirementId, hits, opts.limits);
             if (bundle.packets.find(p => p.requirement.id === args.data.requirementId)!.sourceIds.length > before) changed.add(args.data.requirementId);
-            text = JSON.stringify(assessmentInput(bundle, [unresolved.find(i => i.requirement.id === args.data.requirementId)!.requirement]));
+            text = JSON.stringify(assessmentInput(bundle, [unresolved.find(i => i.requirement.id === args.data.requirementId)!.requirement], durations));
           } catch (error) {
             if (failureKind(error) === 'cancelled' || opts.signal?.aborted) throw error;
             meta.executionErrors++; searchFailure = failureKind(error);

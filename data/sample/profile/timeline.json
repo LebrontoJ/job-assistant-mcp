@@ -1,0 +1,16 @@
+{
+  "complete": false,
+  "entries": [
+    {
+      "id": "globex-backend",
+      "org": "Globex Corp",
+      "role": "Backend Engineer",
+      "start": "2022",
+      "end": "2026",
+      "type": "full_time",
+      "skills": ["python", "fastapi", "postgresql", "aws", "docker"],
+      "domains": ["backend"],
+      "source": "resume.md#Experience > Backend Engineer, Globex Corp (2022-2026)"
+    }
+  ]
+}

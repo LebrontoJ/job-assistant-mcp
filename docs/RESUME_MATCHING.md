@@ -37,7 +37,36 @@ The public reusable entry point is `src/matching/agent.ts:runMatching`. The web 
 | insufficient | No adequate evidence; never proof the person lacks the ability |
 | contradicted | Explicit evidence of incompatibility, not mere missing information |
 
-Unassessed/failed/timeout/context-limited states have a null verdict, never a fabricated fallback semantic label. Duration constraints (including spelled-out English quantities) cannot become verified support through a model verdict alone; supported duration judgments are capped to partial and explicitly request independent duration verification. Non-duration counts such as a number of delivered projects are not subject to this duration-only cap. Requirements and preferred qualifications are counted separately. No hiring probability or model-generated percentage is emitted.
+Unassessed/failed/timeout/context-limited states have a null verdict, never a fabricated fallback semantic label. Duration constraints (including spelled-out English quantities) cannot become verified support through a model verdict alone; without a computed duration, supported duration judgments are capped to partial (see [Duration calculation](#duration-calculation)). Non-duration counts such as a number of delivered projects are not subject to this duration-only cap. Requirements and preferred qualifications are counted separately. No hiring probability or model-generated percentage is emitted.
+
+## Duration calculation
+
+Durations come from a declared `PROFILE_DIR/timeline.json`, never from the model. It is optional and not indexed for retrieval:
+
+```json
+{ "complete": false, "entries": [
+  { "id": "globex-backend", "org": "Globex Corp", "role": "Backend Engineer", "start": "2022-03", "end": "present",
+    "type": "full_time", "skills": ["python", "postgresql"], "domains": ["backend"] } ] }
+```
+
+- Dates are `YYYY-MM` or `YYYY`; months are counted inclusively and `present` resolves to the current month. A bare year gives a shortest and a longest span (`2022`–`2025` is 26 to 48 months) and requirements are checked against the shortest.
+- Overlapping work is merged month by month (taking the higher load), part-time work is weighted by its required `fte`, and `internship` / `side_project` entries are listed but not counted as professional experience.
+- `parseDurationRequirement` reads English and Chinese amounts (`3+ years`, `3-5 years`, `three years`, `三年以上`, `3-5年`, `一年半`, `6个月`) and the skills/domains they apply to (aliases such as `k8s`, `golang`, `后端`). Vague (`several years`, `多年`), conflicting or calendar-year amounts are not computed. No subject means overall professional experience; `Python or Go` counts either.
+- Every duration criterion gets a host `DurationCheck` in every mode: `met` (shortest span covers it), `below`, `not_met` (only when `complete: true` and even the longest span is short) or `unknown` (no timeline, vague amount, or an untagged subject). Relevant entries are added as quotable `timeline#<id>` sources.
+
+The model judges only whether the described work matches; the host merges that with the check:
+
+| Model content verdict | Duration check | Result |
+| --- | --- | --- |
+| supported | met | supported |
+| supported | below / unknown | partial, with the computed span in missing information |
+| any | not_met | contradicted |
+| insufficient | met / below / unknown | insufficient |
+| partial / contradicted | met / below / unknown | unchanged |
+
+`DurationCheck` is outside the model's output schema, so a model cannot supply it. The task report also compares the JD's `minYearsExperience` with overall professional months. Timeline entries are never used as resume rewrites. The cache key includes the timeline hash and the current month. Results are only as accurate as the declared dates, types and tags; a JD's duration attached to vague wording ("experience building scalable systems") is checked against overall experience while the model judges the content.
+
+`pnpm eval:matching --split=duration` runs the 10 synthetic timeline cases (pinned in the manifest). With a content-perfect scripted assessor every case reaches its label through host logic alone; this tests the rules, not live model quality.
 
 ## Bounds, integrity and limitations
 

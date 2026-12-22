@@ -1,6 +1,7 @@
 import { collectEvidence, addSources } from '../matching/evidence.js';
 import { runMatching, type MatchingOptions } from '../matching/agent.js';
-import type { MatchAssessment } from '../matching/types.js';
+import type { DurationCheck, MatchAssessment } from '../matching/types.js';
+import { checkOverall } from '../matching/duration-check.js';
 import type { ParseMeta } from '../parsing/types.js';
 import { contextualTracer, tracedExecution, tracedLLM, type Tracer } from './trace.js';
 import { ExecutionBudget, ToolExecutor, boundedLLM, failureKind, type ExecutionOptions } from './execution.js';
@@ -31,6 +32,8 @@ export interface TaskReport {
   draftStatus: 'extractive' | 'generated' | 'unavailable';
   limitations: string[];
   validation: ClaimVerdict[];
+  /** Overall professional experience against the JD's minimum years, when the JD states one. */
+  experience?: DurationCheck;
 }
 
 export async function readTool<T>(client: Client, name: string, args: Record<string, unknown>, executor = new ToolExecutor(client)): Promise<T> {
@@ -92,11 +95,13 @@ async function buildTask(client: Client, jdText: string, opts: TaskOptions & { t
   const evidence = new Map<string, TaskEvidence>(assessment.sources.map(s => [s.id, s]));
   for (const hit of extra) evidence.set(hit.id, EvidenceSchema.parse(hit));
   const passages = [...evidence.values()];
+  // Timeline entries prove dates, not achievements: they never become resume rewrites.
+  const draftable = (e: TaskEvidence) => !e.id.startsWith('timeline#');
   const judged = assessment.mode !== 'retrieval';
   const eligibleIds = [...new Set(assessment.items.filter(i => i.verdict === 'supported' || i.verdict === 'partial')
     .sort((a, b) => (a.requirement.kind === 'requirement' ? 0 : 2) + (a.verdict === 'supported' ? 0 : 1) - ((b.requirement.kind === 'requirement' ? 0 : 2) + (b.verdict === 'supported' ? 0 : 1)))
     .flatMap(i => i.criteria.filter(c => c.verdict === 'supported' || c.verdict === 'partial').flatMap(c => c.evidence.map(e => e.sourceId))))];
-  const draftPassages = judged ? eligibleIds.flatMap(id => evidence.has(id) ? [evidence.get(id)!] : []) : passages;
+  const draftPassages = (judged ? eligibleIds.flatMap(id => evidence.has(id) ? [evidence.get(id)!] : []) : passages).filter(draftable);
   let draft: TaskDraft = {
     rewrites: draftPassages.slice(0, 5).flatMap(e => {
       const first = e.text.split('\n').map(l => l.replace(/^[-*]\s*/, '').trim()).find(l => l && !l.startsWith('#'));
@@ -138,6 +143,10 @@ async function buildTask(client: Client, jdText: string, opts: TaskOptions & { t
     validation.push(...await Promise.all(draft.rewrites.map(c => validateClaim(c, draftPassages))));
     draft.rewrites = validation.filter(v => v.supported).map(v => v.claim);
   }
+  const timeline = opts.matching?.timeline;
+  const experience = checkOverall(jd.minYearsExperience, timeline, opts.matching?.asOf ?? new Date());
   return { taskId, assessment, jd, parsing, requirements: match.items, missingSkills: match.summary.skillsMissing, evidence: passages, draft, draftStatus, validation,
-    limitations: ['Retrieval labels are signals; model assessments are fallible. Missing evidence does not prove missing ability.', 'Years of experience are not calculated.'] };
+    ...(experience ? { experience } : {}),
+    limitations: ['Retrieval labels are signals; model assessments are fallible. Missing evidence does not prove missing ability.',
+      timeline ? 'Years are computed from your declared timeline.json; they are only as accurate as its dates, types and tags.' : 'Years of experience are not calculated: add timeline.json to the profile to compute them.'] };
 }

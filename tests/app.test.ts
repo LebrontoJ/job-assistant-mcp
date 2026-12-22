@@ -97,3 +97,19 @@ describe('local JD-to-board application', () => {
     expect((await fetch(base + '/.env')).status).toBe(403);
   });
 });
+
+describe('timeline in the task report', () => {
+  it('reports overall years against the JD minimum and keeps timeline entries out of drafts', async () => {
+    const { TimelineSchema } = await import('../src/profile/timeline.js');
+    const timeline = TimelineSchema.parse(JSON.parse(readFileSync('data/sample/profile/timeline.json', 'utf8')));
+    appOptions.matching = { mode: 'retrieval', timeline, asOf: new Date(Date.UTC(2026, 11, 1)) };
+    const result = await request('/api/analyse', { jd });
+    expect(result.status).toBe(200);
+    // "2022"–"2026" is 38 to 60 months; 5+ years cannot be confirmed from bare years.
+    expect(result.data.experience).toMatchObject({ status: 'below', requiredMonths: 60, minMonths: 38, maxMonths: 60 });
+    expect(Object.values(result.data.assessment.durations).some((c: any) => c.subjects.includes('backend'))).toBe(true);
+    expect(result.data.evidence.some((e: any) => e.id === 'timeline#globex-backend')).toBe(true);
+    expect(result.data.draft.rewrites.every((r: any) => r.evidenceIds.every((id: string) => !id.startsWith('timeline#')))).toBe(true);
+    expect(result.data.limitations.join(' ')).toMatch(/timeline\.json/);
+  });
+});

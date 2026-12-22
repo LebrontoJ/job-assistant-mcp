@@ -61,7 +61,7 @@ keyword coverage and semantic similarity per hit. `match_resume` combines word o
 similarity can only add `weak` evidence (never `supported` on its own), and quantities such as "5+ years" never
 exceed `weak`.
 
-Known limits: numeric requirements ("5+ years") are flagged, not computed. On the hand-labelled set, embeddings improved
+Known limits: retrieval flags numeric requirements ("5+ years") but does not compute them; the application-layer matcher computes durations from an optional declared `timeline.json` ([details](docs/RESUME_MATCHING.md#duration-calculation)). On the hand-labelled set, embeddings improved
 requirement matching from 71% to 79% (two related passages surfaced) but recognised no extra `supported` paraphrase,
 because correct and wrong matches have overlapping similarity; details in [docs/EVALS.md](docs/EVALS.md).
 
