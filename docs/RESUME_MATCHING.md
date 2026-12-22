@@ -98,6 +98,40 @@ The baseline maps `supported/weak/no_evidence` retrieval labels to `supported/pa
 
 Reports include denominators, exact match, false support, support precision, lost supported cases (including unfinished positives), operational completion, judgment completion, errors, model calls/tokens/searches, paired agent recoveries/regressions against single-assessment mode, and p50/p95. `goldEvidenceOverlap` is only a labelled source/quote overlap proxy, not a measured general semantic citation correctness rate. A planner/search failure remains an operational error even if its initial judgment was already completed. Live comparison reuses application `MATCH_*` timing/search settings and records them with the results. Run errors/unassessed cases remain visible in task coverage; zero denominators return null. Scripted model tests establish host behavior, not live answer quality. No new real-model comparison or live improvement claim accompanies this implementation.
 
+## Live results (2026-12-21)
+
+First live run of the matching modes: Gemini `gemini-3.1-flash-lite`, `match-v2`, cache off, 3 repeats, default `MATCH_*` budgets (90 s total, 30 s per call, 2 rounds, 6 searches). Synthetic author-labelled fixtures only; the frozen heldout split was not run. Raw summary: [matching-live-2026-12-21.json](assets/matching-live-2026-12-21.json).
+
+**Blocking bug found first.** Gemini rejected the assessment response schema with HTTP 400 ("too many states for serving") because of nested `maxLength`/`maxItems` bounds, so assessment and agent modes had never worked on Gemini; scripted tests could not see this. The Gemini adapter now drops size bounds from response schemas only; local zod validation still enforces them.
+
+Dev split (40 cases x 3 = 120 runs per mode):
+
+| Mode | Exact | False support | Support precision | False rejection | Completed | Model calls | Tokens in/out | p50 / p95 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| retrieval (label projection) | 48/120 (40%) | 48/75 (64%) | 30/78 (38%) | 15/45 (33%) | 120/120 | 0 | 0 | 1 / 1 |
+| assessment | 69/120 (57%) | 0/75 (0%) | 31/31 (100%) | 14/45 (31%) | 112/120 | 121 | 66k / 14k | 883 / 30002 |
+| agent | 76/120 (63%) | 0/75 (0%) | 40/40 (100%) | 5/45 (11%) | 111/120 | 170 | 95k / 16k | 948 / 30371 |
+
+Agent vs assessment, paired by case and sample: 11 recovered, 4 regressed, at about 40% more calls and tokens.
+
+Duration split (10 cases x 3 = 30 runs per mode):
+
+| Mode | Exact | False support | False rejection | Completed |
+| --- | --- | --- | --- | --- |
+| retrieval (label projection) | 18/30 (60%) | 0/21 | 9/9 (100%) | 30/30 |
+| assessment | 15/30 (50%) | 0/21 | 1/9 (11%) | 27/30 |
+| agent | 16/30 (53%) | 0/21 | 1/9 (11%) | 27/30 |
+
+What the failures show:
+
+- **No false support in any model run.** Every `supported` verdict (71 across dev, 16 across duration) matched the label.
+- **`contradicted` vs `insufficient`/`partial` is a definition disagreement, not random error.** Eight dev cases (`only_plan`, `cn_plan`, `hypothetical`, `scope_negation`, `injection`, `production_scope`, `leadership`, `education`) were judged `contradicted` in every completed run. Their profiles state an explicit negation ("No implementation has started", "The degree has not been completed"), which the assessor prompt defines as incompatibility, while the labels treat plans and missing scope as `insufficient`/`partial`. The labels or the prompt need to change; neither was changed after seeing results.
+- **The model still judges length.** When the computed duration is `below` or `unknown` the model usually answers `insufficient` for the content instead of `supported`, so the host merge produces `insufficient` rather than `partial` (duration split: `below`, `overlap`, `untagged`, `side_project`, `year_only`, `vague`; dev: `year_requirement`, `cn_years`). Cases where the duration is `met` are judged correctly. The prompt instruction alone does not separate content from length.
+- **Cross-language and paraphrase evidence depends on retrieval.** Assessment mode answers `insufficient` for `cn_database`, `en_paraphrase`, `cross_en_cn` and `cross_cn_en` because BM25 does not surface the passage; agent mode recovers some of them with supplementary searches.
+- **About 7% of runs hit the 30 s per-call limit** (p95 is the limit itself). The cause was not traced; free-tier rate-limit waits are a likely explanation, not a confirmed one. A few agent runs are also counted as incomplete because a planner search was blocked or returned nothing, even when the judgment itself completed.
+
+These are one model on small synthetic fixtures; they do not estimate deployment accuracy.
+
 ## Implementation validation
 
 - All 279 tests across 28 test files pass; typecheck, build, existing claim development checks and original retrieval/JD rule evaluations pass.
