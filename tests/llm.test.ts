@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeSchema, toContents, toDeclarations } from "../src/agent/llm/gemini.js";
+import { responseSchemaFor, sanitizeSchema, toContents, toDeclarations } from "../src/agent/llm/gemini.js";
 import { createLLM } from "../src/agent/llm/index.js";
 import { isTransient, retryAfterMs, withRetry } from "../src/agent/llm/retry.js";
 
@@ -13,6 +13,14 @@ describe("gemini adapter helpers", () => {
     });
     expect(JSON.stringify(out)).not.toMatch(/additionalProperties|\$schema/);
     expect(out).toMatchObject({ type: "object" });
+  });
+
+  it("drops size bounds from response schemas but keeps structure and property names", () => {
+    const out = responseSchemaFor({ $schema: "x", type: "object", additionalProperties: false, properties: {
+      pattern: { type: "string", maxLength: 10 }, items: { type: "array", minItems: 1, maxItems: 5, items: { type: "string", minLength: 1, format: "date" } },
+      verdict: { type: "string", enum: ["a", "b"] } }, required: ["items"] });
+    expect(out).toEqual({ type: "object", properties: { pattern: { type: "string" }, items: { type: "array", items: { type: "string" } },
+      verdict: { type: "string", enum: ["a", "b"] } }, required: ["items"] });
   });
 
   it("builds function declarations", () => {

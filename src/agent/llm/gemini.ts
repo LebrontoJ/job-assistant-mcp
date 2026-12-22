@@ -17,6 +17,26 @@ export function sanitizeSchema(schema: unknown): unknown {
   return schema;
 }
 
+/**
+ * Gemini compiles a response schema into a decoding constraint and refuses large ones (400 "too many
+ * states"), which nested length/count bounds such as maxLength: 4000 produce. Callers validate the
+ * parsed output locally (zod), so those bounds are dropped from what is sent, never from validation.
+ */
+const SIZE_BOUNDS = new Set(["minLength", "maxLength", "minItems", "maxItems", "pattern", "format"]);
+export function responseSchemaFor(schema: unknown): unknown {
+  const strip = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(strip);
+    if (node && typeof node === "object") {
+      return Object.fromEntries(Object.entries(node as Record<string, unknown>)
+        // A property literally named "pattern" or "format" is data, not a keyword: keep the properties map intact.
+        .filter(([k, v]) => !(SIZE_BOUNDS.has(k) && (typeof v !== "object" || v === null)))
+        .map(([k, v]) => [k, strip(v)]));
+    }
+    return node;
+  };
+  return strip(sanitizeSchema(schema));
+}
+
 export function toDeclarations(tools: ToolSpec[]): FunctionDeclaration[] {
   return tools.map((t) => ({
     name: t.name,
@@ -72,7 +92,7 @@ export class GeminiClient implements LLMClient {
           config: {
             systemInstruction: req.system,
             abortSignal: req.signal,
-            ...(req.responseSchema ? { responseMimeType: "application/json", responseJsonSchema: sanitizeSchema(req.responseSchema) } : {}),
+            ...(req.responseSchema ? { responseMimeType: "application/json", responseJsonSchema: responseSchemaFor(req.responseSchema) } : {}),
             tools: req.tools.length ? [{ functionDeclarations: toDeclarations(req.tools) }] : undefined,
           },
         }),
